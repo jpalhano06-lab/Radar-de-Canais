@@ -87,8 +87,17 @@
     document.body.append(a);
     setTimeout(() => a.remove(), 12000);
   }
-  if (NO_STUDIO) chrome.storage.local.get("diaPostar").then(async ({ diaPostar }) => {
-    if (!diaPostar || Date.now() - diaPostar.quando > 5 * 60 * 1000) return;   // a troca de conta antes pode levar um tempo
+  // 2026-11-27: o pedido vem guardado pela aba que o background abriu (pedido-da-aba); o diaPostar do storage comum
+  // fica só para o Postar sem canal do Meu dia (dia.js), que abre o Studio com window.open
+  const pedidoDaAba = (pegar = false) => chrome.runtime.sendMessage({ tipo: "pedido-da-aba", pegar }).catch(() => ({}));
+  if (NO_STUDIO) (async () => {
+    const daAba = await pedidoDaAba();
+    if (daAba && daAba.id) return daAba;
+    const { diaPostar } = await chrome.storage.local.get("diaPostar");
+    if (diaPostar) diaPostar.comum = true;
+    return diaPostar;
+  })().then(async (diaPostar) => {
+    if (!diaPostar || !diaPostar.id || Date.now() - diaPostar.quando > 5 * 60 * 1000) return;   // a troca de conta antes pode levar um tempo
     // a raiz do Studio leva ao canal da conta: espera o endereço com o canal e confere se é o do vídeo (2026-11-16)
     const fim = Date.now() + 15000;
     while (!canalAqui() && Date.now() < fim) await new Promise((r) => setTimeout(r, 500));
@@ -104,7 +113,7 @@
       if (diaPostar.auto) chrome.runtime.sendMessage({ tipo: "auto-fim", id: diaPostar.id, ok: false, motivo: "o Studio abriu em outro canal" }).catch(() => {});
       return;
     }
-    chrome.storage.local.remove("diaPostar");
+    if (diaPostar.comum) chrome.storage.local.remove("diaPostar"); else await pedidoDaAba(true);
     pendente = diaPostar.id;
     pendenteAuto = diaPostar.auto === "ajudar" ? "ajudar" : !!diaPostar.auto;
     if (painel) { painel.remove(); painel = null; }   // já aberto: monta de novo, com o pedido

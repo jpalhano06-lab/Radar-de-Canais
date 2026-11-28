@@ -60,45 +60,120 @@ async function marcarSubindo(abaId, { ate = 0, titulo = "" }) {
 }
 chrome.tabs.onRemoved.addListener((abaId) => { marcarSubindo(abaId, {}).catch(() => {}); });
 
+// O envio visto na rede (2026-11-28). O usuário: "quase todo vídeo que eu subo dá problema". Visto no troca-log: o
+// "15 Animais Encontrados SOMENTE em Madagascar" foi publicado às 11:59:54Z e às 12:03:57Z a troca para o 日本の革新
+// saiu sem esperar nada: o texto de progresso do Studio não foi achado e a reserva (1,5 MB/s) já tinha vencido. O
+// upload morreu ("Upload interrupted"). Agora o background olha as requisições para upload.youtube.com, para onde o
+// Studio manda o arquivo: enquanto alguma estiver aberta, ou a última tiver acabado há menos de 45 s (entre um pedaço
+// e outro), há vídeo subindo, esteja a aba do Studio em foco ou não.
+const SUBIDA_NA_REDE = { urls: ["https://upload.youtube.com/*"] };
+let redeEmFila = Promise.resolve();
+function mexerNaRede(muda) {
+  redeEmFila = redeEmFila.then(async () => {
+    const { subidaNaRede = { abertas: {}, ultima: 0 } } = await chrome.storage.session.get("subidaNaRede");
+    muda(subidaNaRede);
+    await chrome.storage.session.set({ subidaNaRede });
+  }).catch(() => {});
+  return redeEmFila;
+}
+chrome.webRequest.onBeforeRequest.addListener((d) => {
+  if (d.method === "GET" || d.method === "OPTIONS" || d.method === "HEAD") return;
+  mexerNaRede((r) => { r.abertas[d.requestId] = { aba: d.tabId, desde: Date.now() }; r.ultima = Date.now(); });
+}, SUBIDA_NA_REDE);
+const subidaAcabou = (d) => mexerNaRede((r) => { if (r.abertas[d.requestId]) { delete r.abertas[d.requestId]; r.ultima = Date.now(); } });
+chrome.webRequest.onCompleted.addListener(subidaAcabou, SUBIDA_NA_REDE);
+chrome.webRequest.onErrorOccurred.addListener(subidaAcabou, SUBIDA_NA_REDE);
+
+// as abas que estão mandando arquivo agora (uma requisição aberta há mais de 3 horas é resto de uma que não fechou)
+async function subindoNaRede() {
+  await redeEmFila;
+  const { subidaNaRede = { abertas: {}, ultima: 0 } } = await chrome.storage.session.get("subidaNaRede");
+  const agora = Date.now();
+  const abertas = Object.values(subidaNaRede.abertas).filter((a) => agora - a.desde < 3 * 3600e3);
+  return { abas: [...new Set(abertas.map((a) => a.aba))], recente: agora - (subidaNaRede.ultima || 0) < 45000 };
+}
+
+// 2026-11-27 (o usuário: "às vezes não vai, às vezes não sobe a thumbnail, às vezes não muda de perfil"). Visto no
+// troca-log: a fila só segurava a espera do upload. Os Postar apertados enquanto um vídeo subia saíam todos juntos
+// quando ele acabava (13:48:27, seis abas de uma vez, quatro para o mesmo canal), cada uma trocando a conta do Chrome
+// por cima da outra. Agora a fila segura cada troca até a aba dela começar a subir o vídeo (ou acabar a troca, ou a
+// aba fechar), e o mesmo pedido apertado de novo não entra outra vez.
 let filaDeTrocas = Promise.resolve();
-function esperarUploads(alvo) {
-  // uma troca por vez: a segunda espera a primeira sair daqui
-  const vez = filaDeTrocas.then(async () => {
-    const fim = Date.now() + 90 * 60 * 1000;
-    let avisou = false;
-    for (;;) {
-      const { subindoPorAba = {} } = await chrome.storage.session.get("subindoPorAba");
-      const subindo = Object.values(subindoPorAba).filter((s) => s.ate > Date.now());
-      if (!subindo.length) { if (avisou) registrarTrocaBg(`o upload terminou: trocando para ${alvo}`); return; }
-      if (Date.now() > fim) { registrarTrocaBg(`esperei 90 minutos o upload e vou trocar para ${alvo} assim mesmo`); return; }
-      if (!avisou) {
-        avisou = true;
-        const nomes = subindo.map((s) => s.titulo).filter(Boolean).join(", ") || "um vídeo";
-        registrarTrocaBg(`esperando ${nomes} terminar de subir antes de trocar para ${alvo}`);
-        notificar(`espera-upload-${Date.now()}`, "Radar: esperando o upload",
-          `${nomes} ainda está subindo no Studio. Troco para ${alvo} quando terminar, para não interromper o envio.`);
-      }
-      await pausa(3000);
+const trocasNaFila = new Map();   // chave do pedido -> a vez dele na fila
+async function esperarUploads(alvo) {
+  const fim = Date.now() + 90 * 60 * 1000;
+  let avisou = false;
+  for (;;) {
+    const { subindoPorAba = {} } = await chrome.storage.session.get("subindoPorAba");
+    const subindo = Object.values(subindoPorAba).filter((s) => s.ate > Date.now());
+    const rede = await subindoNaRede();
+    if (rede.abas.length || rede.recente) {
+      for (const aba of rede.abas) if (!(subindoPorAba[aba] && subindoPorAba[aba].ate > Date.now())) subindo.push({ titulo: "" });
+      if (!subindo.length) subindo.push({ titulo: "" });
     }
-  });
-  filaDeTrocas = vez.catch(() => {});
-  return vez;
+    if (!subindo.length) { if (avisou) registrarTrocaBg(`o upload terminou: trocando para ${alvo}`); return; }
+    if (Date.now() > fim) { registrarTrocaBg(`esperei 90 minutos o upload e vou trocar para ${alvo} assim mesmo`); return; }
+    if (!avisou) {
+      avisou = true;
+      const nomes = subindo.map((s) => s.titulo).filter(Boolean).join(", ") || "um vídeo";
+      registrarTrocaBg(`esperando ${nomes} terminar de subir antes de trocar para ${alvo}`);
+      notificar(`espera-upload-${Date.now()}`, "Radar: esperando o upload",
+        `${nomes} ainda está subindo no Studio. Troco para ${alvo} quando terminar, para não interromper o envio.`);
+    }
+    await pausa(3000);
+  }
+}
+
+// segura a fila enquanto a aba aberta troca de conta e, se veio para postar, até o Studio dela começar a subir (o
+// Meu dia avisa "subindo" já no download do vídeo do Radar). Teto: 2 minutos sem pedido, 5 com
+async function segurarFila(abaId, comPedido) {
+  const fim = Date.now() + (comPedido ? 5 : 2) * 60 * 1000;
+  let pegou = 0;
+  while (Date.now() < fim) {
+    await pausa(1500);
+    if (!(await chrome.tabs.get(abaId).catch(() => null))) return registrarTrocaBg(`aba ${abaId} fechada: libero a próxima troca`);
+    const { subindoPorAba = {}, trocasPorAba = {} } = await chrome.storage.session.get(["subindoPorAba", "trocasPorAba"]);
+    if (subindoPorAba[abaId] && subindoPorAba[abaId].ate > Date.now()) return registrarTrocaBg(`aba ${abaId} já está subindo: libero a próxima troca`);
+    if (!trocasPorAba[abaId] && !pegou) pegou = Date.now();
+    // sem pedido de postar: a troca leva uns 15 s depois que a aba pega o pedido
+    if (!comPedido && pegou && Date.now() - pegou > 25000) return;
+  }
+  registrarTrocaBg(`aba ${abaId}: passou o tempo de espera, libero a próxima troca`);
 }
 
 // abre o YouTube ao lado da aba do clique (na mesma janela: sem windowId ia para a última janela em foco, às vezes
-// escondida atrás, onde o YouTube não desenha o menu) e guarda pelo id da aba a conta para trocar e, se houver, para
-// onde ir depois (content.js pede com "troca-pendente")
-async function abrirParaTrocar(de, alvo, depois) {
-  await esperarUploads(alvo);
-  // `de` vazio é o postar sozinho (sem aba de origem): abre na janela em foco
-  const aba = await chrome.tabs.create({ url: "https://www.youtube.com/", active: true,
-    ...(de && de.windowId >= 0 ? { windowId: de.windowId, index: de.index + 1 } : {}) });
-  const { trocasPorAba = {} } = await chrome.storage.session.get("trocasPorAba");
-  trocasPorAba[aba.id] = { alvo, depois, quando: Date.now() };
-  await chrome.storage.session.set({ trocasPorAba });
-  registrarTrocaBg(`aba ${aba.id} aberta para ${alvo}${depois ? ` (depois: ${depois})` : ""}`);
-  return aba;
+// escondida atrás, onde o YouTube não desenha o menu) e guarda pelo id da aba a conta para trocar, para onde ir depois
+// e o pedido do Studio (postar um vídeo ou abrir o upload; content.js pede com "troca-pendente", painel-dia.js com
+// "pedido-da-aba"). O pedido ia para o storage comum (diaPostar), valia 5 minutos a partir do clique e o clique
+// seguinte apagava o anterior: com a espera do upload, o Studio abria e não postava nada
+function abrirParaTrocar(de, alvo, depois, pedido = null) {
+  const chave = `${alvo}|${depois}|${pedido ? pedido.id || (pedido.abrirUpload ? "upload" : "") : ""}`;
+  if (trocasNaFila.has(chave)) {
+    registrarTrocaBg(`pedido repetido para ${alvo}: já está na fila, não abro outra aba`);
+    return trocasNaFila.get(chave);
+  }
+  const vez = filaDeTrocas.then(async () => {
+    await esperarUploads(alvo);
+    // `de` vazio é o postar sozinho (sem aba de origem): abre na janela em foco
+    const aba = await chrome.tabs.create({ url: "https://www.youtube.com/", active: true,
+      ...(de && de.windowId >= 0 ? { windowId: de.windowId, index: de.index + 1 } : {}) });
+    const { trocasPorAba = {}, pedidosPorAba = {} } = await chrome.storage.session.get(["trocasPorAba", "pedidosPorAba"]);
+    trocasPorAba[aba.id] = { alvo, depois, quando: Date.now() };
+    if (pedido) pedidosPorAba[aba.id] = { ...pedido, quando: Date.now() };
+    await chrome.storage.session.set({ trocasPorAba, pedidosPorAba });
+    registrarTrocaBg(`aba ${aba.id} aberta para ${alvo}${depois ? ` (depois: ${depois})` : ""}${pedido && pedido.id ? ` para postar ${pedido.id}` : ""}`);
+    return aba;
+  });
+  trocasNaFila.set(chave, vez);
+  filaDeTrocas = vez.then((aba) => segurarFila(aba.id, !!pedido)).catch(() => {}).finally(() => trocasNaFila.delete(chave));
+  return vez;
 }
+// quem pediu não espera o upload acabar para ter resposta: a aba abre sozinha quando chegar a vez
+const naFilaOuAberta = (vez) => Promise.race([vez.then(() => ({ ok: true })), pausa(3000).then(() => ({ ok: true, naFila: true }))]);
+chrome.tabs.onRemoved.addListener(async (abaId) => {
+  const { pedidosPorAba = {} } = await chrome.storage.session.get("pedidosPorAba").catch(() => ({}));
+  if (pedidosPorAba[abaId]) { delete pedidosPorAba[abaId]; await chrome.storage.session.set({ pedidosPorAba }).catch(() => {}); }
+});
 
 chrome.runtime.onMessage.addListener((msg, _remetente, responder) => {
   if (msg && msg.tipo === "api") {
@@ -140,14 +215,14 @@ chrome.runtime.onMessage.addListener((msg, _remetente, responder) => {
   // primeira aba do YouTube que carregasse levava, que nem sempre era a aba aberta pelo botão. Agora o background abre
   // a aba e guarda o pedido pelo id dela: só ela pega (content.js pede com "troca-pendente")
   // o Postar do Meu dia (2026-11-16): abria o Studio na conta que estivesse aberta. Agora é o caminho do procurar
-  // ideia com a conta do próprio canal e, depois da troca, o Studio dele; o pedido de postar (diaPostar) ou de só abrir
-  // o upload (diaAbrirUpload) espera lá
+  // ideia com a conta do próprio canal e, depois da troca, o Studio dele; o pedido de postar ou de só abrir o upload
+  // espera lá, guardado pela aba (pedidosPorAba)
   // o "Avaliar métricas hoje" da aba Canais de teste (canais-teste.js, 2026-11-25): troca para a conta do canal e
   // abre as métricas dele no Studio
   if (msg && msg.tipo === "abrir-canal-studio") {
     const id = /^UC[\w-]{22}$/.test(msg.canalId || "") ? msg.canalId : "";
     const studio = id ? `https://studio.youtube.com/channel/${id}${msg.onde === "analytics" ? "/analytics/tab-overview/period-default" : ""}` : "https://studio.youtube.com/";
-    abrirParaTrocar(_remetente.tab, msg.canalNome, studio).then(() => responder({ ok: true }), (e) => responder({ erro: String(e) }));
+    naFilaOuAberta(abrirParaTrocar(_remetente.tab, msg.canalNome, studio)).then(responder, (e) => responder({ erro: String(e) }));
     return true;
   }
   // o Postar da aba Canais de teste (2026-11-25): acha o vídeo guardado pelo id do teste (puxa do Radar se ainda não
@@ -166,26 +241,24 @@ chrome.runtime.onMessage.addListener((msg, _remetente, responder) => {
       let v = await achar();
       if (!v) { await olharTestes().catch(() => {}); v = await achar(); }
       if (!v) throw new Error("o vídeo ainda não chegou na extensão: tente de novo em um minuto");
-      await chrome.storage.local.set({ diaPostar: { id: v.id, quando: Date.now(), canal: v.canal || "" } });
       const studio = /^UC[\w-]{22}$/.test(v.canal || "") ? `https://studio.youtube.com/channel/${v.canal}` : "https://studio.youtube.com/";
-      await abrirParaTrocar(_remetente.tab, v.canalNome, studio);
-    })().then(() => responder({ ok: true }), (e) => responder({ erro: String(e.message || e) }));
+      return naFilaOuAberta(abrirParaTrocar(_remetente.tab, v.canalNome, studio, { id: v.id, canal: v.canal || "" }));
+    })().then(responder, (e) => responder({ erro: String(e.message || e) }));
     return true;
   }
   if (msg && msg.tipo === "postar-no-canal") {
     // vai para a raiz do Studio, que abre o canal da conta da aba: o endereço /channel/<id> direto, logo depois da
     // troca, deu "Oops" no teste com João o Lobo (2026-11-16). O painel do Studio confere o canal antes de subir
-    const pedido = msg.id ? { diaPostar: { id: msg.id, quando: Date.now(), canal: msg.canalId || "" } } : msg.soAbrir ? {} : { diaAbrirUpload: Date.now() };
+    const pedido = msg.id ? { id: msg.id, canal: msg.canalId || "" } : msg.soAbrir ? null : { abrirUpload: true, canal: msg.canalId || "" };
     // 2026-11-25: a raiz do Studio não segue a conta do YouTube, volta para o último canal aberto no Studio (o Postar
     // do 한국의 미래 caía no Australia Insight e parava em "este Studio é de outro canal"). Visto no Chrome: depois da
     // troca, o /channel/<id> direto abre o canal certo
     const studio = /^UC[\w-]{22}$/.test(msg.canalId || "") ? `https://studio.youtube.com/channel/${msg.canalId}` : "https://studio.youtube.com/";
-    chrome.storage.local.set(pedido).then(() => abrirParaTrocar(_remetente.tab, msg.canalNome, studio))
-      .then(() => responder({ ok: true }), (e) => responder({ erro: String(e) }));
+    naFilaOuAberta(abrirParaTrocar(_remetente.tab, msg.canalNome, studio, pedido)).then(responder, (e) => responder({ erro: String(e) }));
     return true;
   }
   if (msg && msg.tipo === "procurar-ideia") {
-    abrirParaTrocar(_remetente.tab, msg.alvo, "").then(() => responder({ ok: true }), (e) => responder({ erro: String(e) }));
+    naFilaOuAberta(abrirParaTrocar(_remetente.tab, msg.alvo, "")).then(responder, (e) => responder({ erro: String(e) }));
     return true;
   }
   if (msg && msg.tipo === "canva-canal") {             // a caixinha do Canva: o canal escolhido para o PNG baixado
@@ -197,6 +270,17 @@ chrome.runtime.onMessage.addListener((msg, _remetente, responder) => {
     return true;
   }
   if (msg && msg.tipo === "troca-log") { registrarTrocaBg(msg.passo, `aba ${_remetente.tab ? _remetente.tab.id : "?"} ${msg.url || ""}`); return; }
+  // o pedido do Studio guardado pela aba (painel-dia.js): olha sem apagar (a aba ainda pode ir ao Studio do canal
+  // certo e voltar aqui) e apaga com `pegar`. Vale 10 minutos a partir de a aba abrir
+  if (msg && msg.tipo === "pedido-da-aba") {
+    const id = _remetente.tab && _remetente.tab.id;
+    chrome.storage.session.get("pedidosPorAba").then(async ({ pedidosPorAba = {} }) => {
+      const p = pedidosPorAba[id];
+      if (p && msg.pegar) { delete pedidosPorAba[id]; await chrome.storage.session.set({ pedidosPorAba }); }
+      responder(p && Date.now() - p.quando < 10 * 60 * 1000 ? p : {});
+    });
+    return true;
+  }
   if (msg && msg.tipo === "troca-pendente") {
     const id = _remetente.tab && _remetente.tab.id;
     chrome.storage.session.get("trocasPorAba").then(async ({ trocasPorAba = {} }) => {
@@ -266,6 +350,8 @@ async function sincronizarClaude() {
   }
 }
 chrome.runtime.onStartup.addListener(() => sincronizarClaude());
+// as thumbnails que já estavam no Meu dia vão para Downloads/Radar thumbnails (dia-dados.js), uma vez
+chrome.runtime.onInstalled.addListener(() => { diaThumbsParaPasta().catch(() => {}); });
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create("claude-projetos", { periodInMinutes: 30 });
   sincronizarClaude();
@@ -348,6 +434,9 @@ const agendaValida = (v) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v.agendar || 
 // aperta Agendar é a pessoa), uma vez por vídeo (`ajudado`). O postar sozinho de verdade (v.auto) só entra
 // AUTO_NA_HORA antes da hora marcada, se o vídeo ainda não estiver postado.
 const AUTO_NA_HORA = 15 * 60 * 1000;
+// 2026-11-28 (pedido do usuário: "retire a postagem automática de tudo, até da extensão; só o auxílio vamos manter"):
+// a extensão nunca mais aperta Publicar nem Agendar sozinha. Fica só o "ajudar": abre o Studio, preenche e para.
+const POSTAR_SOZINHO = false;
 async function olharPostarSozinho() {
   await diaAplicarPadroes().catch(() => 0);   // os vídeos novos ganham a hora e o postar sozinho do padrão do canal
   const { autoPostando, [DIA_AMANHA]: fila = [] } = await chrome.storage.local.get(["autoPostando", DIA_AMANHA]);
@@ -361,16 +450,15 @@ async function olharPostarSozinho() {
     && (agendaValida(v) || deTesteNaHora(v)));
   for (const v of candidatos) {
     // o do Canal de teste posta sozinho assim que fica pronto, sem esperar a hora nem a pessoa (2026-11-25)
-    const naHora = deTesteNaHora(v) || (v.auto && !v.autoFalhou && !v.naHora
-      && (v.teste || new Date(v.agendar).getTime() - Date.now() <= AUTO_NA_HORA));
+    const naHora = POSTAR_SOZINHO && (deTesteNaHora(v) || (v.auto && !v.autoFalhou && !v.naHora
+      && (v.teste || new Date(v.agendar).getTime() - Date.now() <= AUTO_NA_HORA)));
     const ajudar = !naHora && !v.teste && (v.ajudar || v.auto) && !v.ajudado;
     if (!naHora && !ajudar) continue;
     const r = await pedir({ caminho: `/api/ext/postar?titulo=${encodeURIComponent(v.titulo || "")}${v.projeto ? `&nome=${encodeURIComponent(v.projeto)}` : ""}` });
     if (!(r.dados && r.dados.pronto)) continue;
     const modo = naHora ? true : "ajudar";
     if (ajudar) await diaMudarVideo(v.id, (x) => { x.ajudado = Date.now(); });
-    await chrome.storage.local.set({ autoPostando: { id: v.id, titulo: v.titulo, quando: Date.now(), modo },
-      diaPostar: { id: v.id, quando: Date.now(), canal: v.canal, auto: modo } });
+    await chrome.storage.local.set({ autoPostando: { id: v.id, titulo: v.titulo, quando: Date.now(), modo } });
     const studio = /^UC[\w-]{22}$/.test(v.canal) ? `https://studio.youtube.com/channel/${v.canal}` : "https://studio.youtube.com/";
     if (naHora) {
       registrarTrocaBg(`postar sozinho: "${v.titulo}" não foi postado até perto da hora, abrindo o Studio de ${v.canalNome}`);
@@ -381,7 +469,7 @@ async function olharPostarSozinho() {
       registrarTrocaBg(`ajudar a postar: "${v.titulo}" pronto na fábrica, abrindo o Studio de ${v.canalNome}`);
       notificar(`dia-ajuda-${v.id}`, "Radar: vídeo pronto para postar", `"${v.titulo}" ficou pronto. Abrindo o Studio de ${v.canalNome}: confira e aperte Agendar.`);
     }
-    await abrirParaTrocar(null, v.canalNome, studio);
+    abrirParaTrocar(null, v.canalNome, studio, { id: v.id, canal: v.canal, auto: modo }).catch(() => {});
     return;
   }
 }

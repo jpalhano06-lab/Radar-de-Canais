@@ -889,7 +889,6 @@ async function cartaoDaPostagem(alvo, canal) {
     const marcadas = horas.filter((x) => x != null);
     alvo.innerHTML = `<div class="pc-pp-linha">${Array.from({ length: quantos }, (_, i) => seletor(i)).join("")}
         <button type="button" class="pc-link" id="pc-pp-mais">+ outra hora</button></div>
-      <label class="pc-pp-check"><input type="checkbox" id="pc-pp-auto" ${p.auto ? "checked" : ""}> Se eu não postar até a hora, postar sozinho</label>
       <div class="pc-pp-linha">
         <label class="pc-pp-item"><small>Anúncio</small><select id="pc-pp-anuncio">${[1, 2, 3, 5].map((n) =>
           `<option value="${n}" ${(p.anuncioCada || 1) === n ? "selected" : ""}>a cada ${n} min</option>`).join("")}</select></label>
@@ -912,7 +911,6 @@ async function cartaoDaPostagem(alvo, canal) {
       guardar({ horas: novas });
     });
     alvo.querySelector("#pc-pp-mais").onclick = () => guardar({ horas: [...Array.from({ length: quantos }, (_, k) => horas[k] ?? null), null] });
-    alvo.querySelector("#pc-pp-auto").onchange = (e) => guardar({ auto: e.target.checked });
     alvo.querySelector("#pc-pp-anuncio").onchange = (e) => guardar({ anuncioCada: Number(e.target.value) });
     alvo.querySelector("#pc-pp-tela").onchange = (e) => guardar({ telaFinal: e.target.value });
   };

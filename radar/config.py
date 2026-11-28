@@ -72,6 +72,11 @@ def chaves_gemini() -> list[str]:
 # ler 50 vídeos ou 50 canais custa 1. A reserva fica para a extensão de quem está navegando.
 COTA_POR_CHAVE = int(AMBIENTE.get("RADAR_COTA_POR_CHAVE", "10000"))
 COTA_DO_GARIMPO = float(AMBIENTE.get("RADAR_COTA_GARIMPO", "0.6"))   # fração da cota do dia para o garimpo
+# O que o garimpo nunca toca em cada chave: fica para a pessoa pesquisar (botão Procurar, abrir canal, extensão).
+# Pedido do usuário em 2026-11-28: "tem que deixar mil por canal, pq eu utilizo para fazer pesquisa e não consigo"
+# (o garimpo tinha gastado 63 mil das 80 mil do dia e ia até 68.800).
+RESERVA_POR_CHAVE = int(AMBIENTE.get("RADAR_RESERVA_POR_CHAVE", "1000"))
+GASTOS_AUTOMATICOS = {"garimpo", "treino"}   # os motivos que respeitam a reserva
 
 MODELO_TEXTO = AMBIENTE.get("RADAR_MODELO_TEXTO", "openai/gpt-oss-120b")
 MODELO_VISAO = AMBIENTE.get("RADAR_MODELO_VISAO", "qwen/qwen3.8-27b")

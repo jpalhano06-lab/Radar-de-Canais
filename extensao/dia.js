@@ -291,7 +291,14 @@ async function postar(v, botao, canal, { auto = false } = {}) {
     // Sem a porcentagem: mostra o tamanho e o tempo
     const gb = total ? `${(total / 1073741824).toFixed(1).replace(".", ",")} GB` : "";
     const inicio = Date.now();
-    const relogio = setInterval(() => texto(`Baixando ${gb} · ${Math.round((Date.now() - inicio) / 1000)} s`), 1000);
+    // 2026-11-27: enquanto baixa, a aba conta como subindo, para nenhuma troca de conta entrar antes do upload começar
+    // (o publicar.js segue avisando depois que o arquivo entra no Studio)
+    const avisarSubindo = () => pedirAoFundo({ tipo: "subindo", ate: Date.now() + 15000, titulo: v.titulo || "" });
+    avisarSubindo();
+    const relogio = setInterval(() => {
+      texto(`Baixando ${gb} · ${Math.round((Date.now() - inicio) / 1000)} s`);
+      if ((Date.now() - inicio) % 5000 < 1000) avisarSubindo();
+    }, 1000);
     let bloco;
     try { texto(`Baixando ${gb}…`); bloco = await resp.blob(); } finally { clearInterval(relogio); }
     if (total && bloco.size !== total) throw new Error(`O vídeo veio incompleto (${bloco.size} de ${total} bytes). Aperte Postar de novo.`);
@@ -301,6 +308,12 @@ async function postar(v, botao, canal, { auto = false } = {}) {
     if (thumb) {
       const bloco = await (await fetch(thumb)).blob();
       capa = new File([bloco], `${nomeDeArquivo(v.titulo)}.${(bloco.type.split("/")[1] || "png").replace("jpeg", "jpg")}`, { type: bloco.type || "image/png" });
+    } else if (v.teste) {
+      // o vídeo de teste sobe com a capa que a fábrica desenhou (2026-11-27); sem ela, segue sem thumbnail
+      texto("Pegando a thumbnail…");
+      const rc = await fetch(`${servidor}/api/ext/postar/${encodeURIComponent(r.dados.nome)}/thumbnail`,
+        { headers: token ? { Authorization: `Bearer ${token}` } : {} }).catch(() => null);
+      if (rc && rc.ok) capa = new File([await rc.blob()], `${nomeDeArquivo(v.titulo)}.jpg`, { type: "image/jpeg" });
     }
     // o teste A/B (2026-11-16): com as thumbnails B e C, o Studio monta o "Testar e comparar" sozinho
     const capasAB = [];
@@ -592,7 +605,8 @@ function linhaDoAgendar(v) {
         agendarAberto.delete(v.id);
         await mudarVista((d) => { const x = d.videos.find((y) => y.id === v.id); if (x) { x.agendar = ""; x.auto = false; x.semPadrao = true; } });
       } }, "×") : null);
-  if (!aberto) return h("div", { class: "agendar" }, chip, v.agendar && !passou ? linhaDoAuto(v) : null);
+  // 2026-11-28: sem a caixa "postar sozinho" (a postagem automática saiu de tudo, pedido do usuário)
+  if (!aberto) return h("div", { class: "agendar" }, chip);
 
   const diaEscolhido = agendarAberto.get(v.id);
   const dias = Array.from({ length: DIAS_DO_AGENDAR }, (_, k) => diaDaqui(k));
@@ -660,8 +674,6 @@ function linhaDoPadrao(c, cfg, meta) {
     };
     return h("label", { class: "pd-item" }, h("span", { class: "fraco" }, quantos > 1 ? `${i + 1}º vídeo` : "Hora"), sel);
   };
-  const auto = h("input", { type: "checkbox" }); auto.checked = !!p.auto;
-  auto.onchange = () => guardar({ auto: auto.checked });
   const anuncio = h("select", { title: "O intervalo dos anúncios no meio do vídeo" },
     ...[1, 2, 3, 5].map((n) => h("option", { value: String(n) }, `a cada ${n} min`)));
   anuncio.value = String(p.anuncioCada || 1);
@@ -673,7 +685,6 @@ function linhaDoPadrao(c, cfg, meta) {
   return h("div", { class: "padrao" },
     h("b", {}, "Padrão de postagem"),
     h("div", { class: "pd-linha" }, ...Array.from({ length: quantos }, (_, i) => seletorHora(i))),
-    h("label", { class: "check" }, auto, "Se eu não postar até a hora, postar sozinho"),
     h("div", { class: "pd-linha" }, h("label", { class: "pd-item" }, h("span", { class: "fraco" }, "Anúncio"), anuncio),
       h("label", { class: "pd-item" }, h("span", { class: "fraco" }, "Tela final"), tela)),
     h("span", { class: "fraco" }, "Vale para os vídeos deste canal sem agendamento, hoje e no calendário. Mudar um vídeo na mão não muda o padrão."));

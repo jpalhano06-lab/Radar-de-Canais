@@ -378,19 +378,19 @@ def test_canal_de_teste_sem_narracao(db):
     novo = fila.criar(1, {"titulo": "O oceano", "caracteres": 4430, "agente_id": "8", "lingua": "espanhol",
                           "canal_id": "", "sem_narracao": True, "ia_pct": 50, "footage_real": 25}, True)
     p = novo["pedido"]
-    assert p["perfil"] == "sem-narracao-en" and p["ia"] == "sem" and p["avatar"] == "sem"
+    assert p["perfil"] == "narrado-teste-en" and p["ia"] == "sem" and p["avatar"] == "sem"
     assert "ia_pct" not in p and "footage_real" not in p
     fila.passo(fabrica=Fabrica(), roteirista=rot, em_thread=False, config_canal=lambda uid, cid: pytest.fail("sem canal"),
                ritmo=lambda uid, perfil, lingua: {"ppm": 150})
     assert rot.pedidos[0]["minutos"] == fila.MINUTOS_SEM_NARRACAO and rot.pedidos[0]["lingua"] == "espanhol"
-    assert "MODO SEM NARRAÇÃO" in rot.pedidos[0]["observacoes"]
+    assert "MODO TESTE NARRADO" in rot.pedidos[0]["observacoes"]
     perfil, opcoes = enviados[0]
-    assert perfil == "sem-narracao-en" and opcoes["sem_narracao"]
+    assert perfil == "narrado-teste-en" and opcoes["sem_narracao"]
     config, do_perfil = roteiro_claude.ajustes_do_video(opcoes)
     assert config["ia"] == {"ativa": False} and config["video_ia"] == {"fracao": 0}
     assert do_perfil["narracao_no_video"] is False and do_perfil["avatar"] == {"ativo": False}
     assert fila.criar(1, {"titulo": "x", "caracteres": 4430, "sem_narracao": True, "lingua": "português"},
-                      False)["pedido"]["perfil"] == "sem-narracao"
+                      False)["pedido"]["perfil"] == "narrado-teste"
     with pytest.raises(ValueError):
         fila.criar(1, {"titulo": "x", "caracteres": 4430, "sem_narracao": True, "canal_id": "UC1"}, False)
 

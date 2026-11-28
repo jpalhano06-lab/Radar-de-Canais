@@ -57,7 +57,7 @@ def test_liberar_cria_os_tres_pedidos_sem_narracao(db):
         pedido = fila.item(1, v["fid"])["pedido"]
         # em "entrada": nada começa antes de a fila ficar parada
         assert v["estado"] == "entrada"
-        assert pedido["sem_narracao"] and pedido["perfil"] == "sem-narracao" and pedido["lingua"] == "português"
+        assert pedido["sem_narracao"] and pedido["perfil"] == "narrado-teste" and pedido["lingua"] == "português"
         assert not pedido.get("canal_id")    # a fila só aceita o sem narração fora de um canal
 
 
@@ -599,8 +599,12 @@ def test_a_pessoa_posta_e_a_aba_mostra_cada_canal_com_os_tres_videos(db, monkeyp
     guardados = teste_canal.pendentes_extensao(1)
     assert len(guardados) == 1 and guardados[0]["auto"] is False and enviados == []
     assert teste_canal.resumo_extensao(1)["canais"][0]["videos"][1]["id"] == guardados[0]["id"]
-    assert [(b - a).days for a, b in zip(datas, datas[1:])] == [teste_canal.INTERVALO_DIAS] * 2
-    assert all(d.hour == teste_canal.HORA_DO_POST for d in datas)
+    # o primeiro é para já (2026-11-27); os outros a cada INTERVALO_DIAS, às HORA_DO_POST
+    assert abs((datas[0] - datetime.now()).total_seconds()) < 120
+    assert [(b.date() - a.date()).days for a, b in zip(datas, datas[1:])] == [teste_canal.INTERVALO_DIAS] * 2
+    assert all(d.hour == teste_canal.HORA_DO_POST for d in datas[1:])
+    assert fila.item(1, cartao["videos"][0]["fid"])["estado"] == "na_fila"          # o 1º começa a ser feito já
+    assert all(fila.item(1, v["fid"])["estado"] == "entrada" for v in cartao["videos"][2:])
 
     # o primeiro dia chegou e o canal não postou: vermelho
     pedidos[0]["agendado_para"] = (datetime.now() - timedelta(hours=1)).isoformat(timespec="minutes")
@@ -705,8 +709,24 @@ def test_nao_testar_para_o_canal_e_testar_de_novo_volta(db):
         teste_canal.voltar(1, "UC1")
 
 
+def test_postar_sozinho_desligado_nao_deixa_ligar_nem_publica(db, monkeypatch):
+    # 2026-11-28: a postagem automática saiu de tudo; mesmo com o canal na lista antiga, nada vai como auto
+    assert teste_canal.POSTAR_SOZINHO is False
+    monkeypatch.setattr(teste_canal, "O_RADAR_POSTA", False)
+    cartao = teste_canal.comecar(1, "UC1", "inglês", "Um")
+    _entregues(cartao["videos"][0]["fid"])
+    teste_canal._publicar_prontos()
+    teste_canal.salvar_ajustes(1, {"sozinho": ["UC1"]})
+    assert [(t["auto"], t["naHora"]) for t in teste_canal.pendentes_extensao(1)] == [(False, False)]
+    with pytest.raises(ValueError):
+        teste_canal.postar_sozinho(1, "UC1", True)
+    teste_canal.postar_sozinho(1, "UC1", False)      # desligar continua valendo
+    assert not teste_canal.resumo_extensao(1)["canais"][0]["sozinho"]
+
+
 def test_o_botao_postar_sozinho_publica_na_hora_sem_agendar(db, monkeypatch):
     monkeypatch.setattr(teste_canal, "O_RADAR_POSTA", False)
+    monkeypatch.setattr(teste_canal, "POSTAR_SOZINHO", True)
     cartao = teste_canal.comecar(1, "UC1", "inglês", "Um")
     _entregues(cartao["videos"][0]["fid"])
     teste_canal._publicar_prontos()

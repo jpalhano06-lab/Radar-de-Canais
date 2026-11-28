@@ -32,17 +32,30 @@
   // os canais da conta do YouTube que ainda não tiveram teste (2026-11-26): a lista vem do menu do avatar, que o
   // content.js lê e guarda em contasYoutube ("Ler as contas"); o Radar manda todos os canais que já tiveram teste
   let testados = [], contas = [], verSemTeste = false;
+  // o "Não testar" de um canal da conta (2026-11-27): sai da lista de sem teste, guardado só nesta extensão
+  let naoTestar = [];
   const solto = (t) => { try { return decodeURIComponent(t); } catch { return t; } };   // o @ vem às vezes como %C3%A3
   const normal = (t) => solto(String(t || "")).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
   async function lerContas() {
-    try { ({ contasYoutube: contas = [] } = await chrome.storage.local.get("contasYoutube")); } catch { contas = []; }
+    try { ({ contasYoutube: contas = [], contasNaoTestar: naoTestar = [] } = await chrome.storage.local.get(["contasYoutube", "contasNaoTestar"])); }
+    catch { contas = []; }
   }
   try {
     chrome.storage.onChanged.addListener((mudou, area) => {
-      if (area === "local" && mudou.contasYoutube) { contas = mudou.contasYoutube.newValue || []; if (painel?.classList.contains("aberto")) desenhar(); }
+      if (area !== "local" || !(mudou.contasYoutube || mudou.contasNaoTestar)) return;
+      if (mudou.contasYoutube) contas = mudou.contasYoutube.newValue || [];
+      if (mudou.contasNaoTestar) naoTestar = mudou.contasNaoTestar.newValue || [];
+      if (painel?.classList.contains("aberto")) desenhar();
     });
   } catch { /* extensão recarregada */ }
   lerContas();
+  const chaveConta = (c) => normal(c.handle) || normal(c.nome);
+  function marcarNaoTestar(c, sim) {
+    const k = chaveConta(c);
+    naoTestar = sim ? [...new Set([...naoTestar, k])] : naoTestar.filter((x) => x !== k);
+    try { chrome.storage.local.set({ contasNaoTestar: naoTestar }); } catch { /* extensão recarregada */ }
+    desenhar();
+  }
   function semTeste() {
     const nomes = new Set(testados.map((t) => normal(t.nome)));
     const handles = new Set(testados.map((t) => normal(t.handle)).filter(Boolean));
@@ -163,7 +176,9 @@
   }
 
   function listaSemTeste() {
-    const faltam = semTeste();
+    const todos = semTeste();
+    const faltam = todos.filter((c) => !naoTestar.includes(chaveConta(c)));
+    const escondidos = todos.filter((c) => naoTestar.includes(chaveConta(c)));
     const ler = el("button", { className: "radar-teste-botao", textContent: contas.length ? "Ler de novo" : "Ler as contas",
       title: "Abre o YouTube e lê os canais do menu do avatar",
       onclick: () => window.open("https://www.youtube.com/#radar-contas-ler", "_blank") });
@@ -186,9 +201,44 @@
         el("div", { className: "radar-teste-video-texto" }, [
           el("b", { textContent: c.nome, title: c.nome }),
           el("small", { textContent: [c.handle, c.email].filter(Boolean).join(" · ") })]),
-        testar]));
+        el("div", { className: "radar-teste-acoes" }, [testar,
+          el("button", { className: "radar-teste-botao", textContent: "Não testar", title: "Tira este canal da lista",
+            onclick: () => marcarNaoTestar(c, true) })])]));
+    }
+    if (escondidos.length) {
+      caixa.append(el("small", { className: "radar-teste-fraco", textContent: `Não testar (${escondidos.length})` }));
+      for (const c of escondidos) caixa.append(el("div", { className: "radar-teste-conta apagada" }, [
+        el("div", { className: "radar-teste-video-texto" }, [el("b", { textContent: c.nome, title: c.nome }),
+          el("small", { textContent: [c.handle, c.email].filter(Boolean).join(" · ") })]),
+        el("button", { className: "radar-teste-botao", textContent: "Voltar", title: "Volta para a lista de sem teste",
+          onclick: () => marcarNaoTestar(c, false) })]));
     }
     return caixa;
+  }
+
+  // os testes parados (2026-11-27): embaixo, os bons primeiro, com o "Testar de novo"
+  function listaParados() {
+    const parados = testados.filter((t) => t.estado === "dispensado")
+      .sort((a, b) => (b.avaliacao === "bom") - (a.avaliacao === "bom") || a.nome.localeCompare(b.nome));
+    if (!parados.length) return null;
+    return el("div", { className: "radar-teste-semteste radar-teste-parados" }, [
+      el("b", { className: "radar-teste-parados-cab", textContent: `Testes parados (${parados.length})` }),
+      ...parados.map((t) => {
+        const voltar = el("button", { className: "radar-teste-botao", textContent: "Testar de novo" });
+        voltar.onclick = async () => {
+          voltar.disabled = true; voltar.textContent = "Voltando…";
+          const r = await pedir({ tipo: "api", caminho: "/api/ext/teste/voltar", metodo: "POST", corpo: { canal_id: t.canal_id } });
+          if (r.erro) erro = `Não consegui voltar o teste de ${t.nome}: ${r.erro}`;
+          else { erro = ""; aberto = t.canal_id; }
+          aplicar(r);
+          if (!r.erro) pedir({ tipo: "teste-sincronizar" });
+        };
+        return el("div", { className: "radar-teste-conta" }, [
+          el("div", { className: "radar-teste-video-texto" }, [el("b", { textContent: t.nome, title: t.nome }),
+            el("small", { className: t.avaliacao === "bom" ? "bom" : t.avaliacao === "ruim" ? "ruim" : "",
+              textContent: t.avaliacao === "bom" ? "Canal bom" : t.avaliacao === "ruim" ? "Canal ruim" : "Sem avaliação" })]),
+          voltar]);
+      })]);
   }
 
   function desenhar() {
@@ -205,6 +255,8 @@
     corpo.append(listaSemTeste());
     if (!canais.length) {
       if (!erro) corpo.append(el("p", { className: "radar-teste-fraco", textContent: "Nenhum canal em teste. Comece um no Radar, em Canal de teste." }));
+      const parados = listaParados();
+      if (parados) corpo.append(parados);
       return;
     }
     // primeiro quem tem vídeo para postar; aberto, o escolhido (ou o primeiro)
@@ -218,19 +270,12 @@
     corpo.append(el("div", { className: "radar-teste-aberto" }, [
       el("div", { className: "radar-teste-linha" }, [
         el("b", { textContent: canal.nome }),
-        // o postar sozinho do canal (2026-11-25): ligado, a extensão publica cada vídeo no dia e na hora, sem agendar
-        el("button", { className: `radar-teste-sozinho ${canal.sozinho ? "ligado" : ""}`,
-          textContent: canal.sozinho ? "Postar sozinho: ligado" : "Postar sozinho: desligado",
-          title: canal.sozinho ? "O Radar publica cada vídeo no dia e na hora marcados (deixe o Chrome aberto). Clique para desligar."
-            : "Ligue para o Radar publicar cada vídeo no dia e na hora marcados, sem agendar",
-          onclick: async (e) => {
-            e.currentTarget.disabled = true;
-            aplicar(await pedir({ tipo: "api", caminho: "/api/ext/teste/sozinho", metodo: "POST", corpo: { canal_id: canal.canal_id, ligado: !canal.sozinho } }));
-            pedir({ tipo: "teste-sincronizar" });
-          } }),
+        // 2026-11-28: o botão "Postar sozinho" saiu (a postagem automática saiu de tudo, pedido do usuário)
         el("button", { className: `radar-teste-botao ${canal.avaliar_hoje ? "forte" : ""}`, textContent: "Avaliar métricas",
           title: "Abre as métricas do canal no Studio",
-          onclick: async () => {
+          onclick: async (e) => {
+            const botao = e.currentTarget;
+            botao.disabled = true; botao.textContent = "Abrindo o Analytics…";
             // o erro aparece na aba (2026-11-26: com a página velha, depois de recarregar a extensão, falhava calado)
             const r = await pedir({ tipo: "abrir-canal-studio", canalId: canal.canal_id, canalNome: canal.nome, onde: "analytics" });
             if (r.erro) { erro = `Não consegui abrir as métricas de ${canal.nome}: ${r.erro}`; desenhar(); return; }
@@ -257,6 +302,8 @@
             if (!r.erro) pedir({ tipo: "teste-sincronizar" });
           } })]),
       ...canal.videos.map((v) => cartaoDoVideo(canal, v))]));
+    const parados = listaParados();
+    if (parados) corpo.append(parados);
   }
 
   carregar();

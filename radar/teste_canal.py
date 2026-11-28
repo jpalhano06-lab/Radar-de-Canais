@@ -59,6 +59,47 @@ TEMAS = (
     "The Rogue Planets With No Sun",
     "What a Neutron Star Is Made Of",
     "The First Light After the Big Bang",
+    # mais 40 do espaço (2026-11-27: os 20 acabaram e o pedido é só espaço nos vídeos de teste)
+    "The Planet Where It Rains Glass",
+    "Why Uranus Spins on Its Side",
+    "The Asteroid That Could Hit Earth",
+    "What Is Inside a Black Hole",
+    "The Hottest Planet Ever Found",
+    "Why Pluto Is No Longer a Planet",
+    "The Volcano Bigger Than Mount Everest",
+    "What Would Happen If the Sun Disappeared",
+    "The Diamond Planet",
+    "Why the Universe Is Expanding Faster",
+    "The Mystery of Dark Matter",
+    "The Biggest Star Ever Discovered",
+    "What the Hubble Telescope Saw First",
+    "The Day a Comet Hit Jupiter",
+    "Why the Moon Always Shows the Same Face",
+    "The Strange Signal From Deep Space",
+    "How Stars Are Born",
+    "The Supernova That Lit Up the Sky",
+    "The Moon of Saturn That Shoots Water Into Space",
+    "Why Neptune Has the Fastest Winds",
+    "The Planet With Two Suns",
+    "What Happens When Two Black Holes Collide",
+    "The Coldest Planet in the Solar System",
+    "The Hidden Ocean Inside Enceladus",
+    "How Big Is the Universe Really",
+    "The Earth-Like Planets Closest to Us",
+    "What Would Happen If You Fell Into Jupiter",
+    "The Asteroid Belt Is Not What You Think",
+    "Why There Is No Sound in Space",
+    "The Magnetar: The Strongest Magnet in the Universe",
+    "The Space Rock That Killed the Dinosaurs",
+    "How Long Would It Take to Reach the Nearest Star",
+    "The Moon That Has Its Own Moon",
+    "What Mercury Hides in Its Shadows",
+    "The Great Red Spot Is Shrinking",
+    "The Galaxy With No Dark Matter",
+    "The Kuiper Belt at the Edge of the Solar System",
+    "What the Universe Will Look Like in a Trillion Years",
+    "The Ice Giant Nobody Has Visited Twice",
+    "The Planet That Orbits Backwards",
 )
 # Os assuntos da criação em massa (2026-11-25): cada um traz títulos prontos, para o vídeo sair sem gastar nada com
 # IA para inventar o tema. O espaço é o de sempre; os outros são do mesmo jeito barato (sem narração, só música).
@@ -113,6 +154,10 @@ POSTAR_PELA_EXTENSAO = True
 # HORA_DO_POST, um a cada INTERVALO_DIAS) e a pessoa posta; o Radar só confere no canal se saiu vídeo e pinta o dia
 # de verde (postado) ou vermelho (chegou o dia e não saiu) na aba Canais de teste do YouTube.
 O_RADAR_POSTA = False
+# 2026-11-28 (pedido do usuário: "retire a postagem automática de tudo, até da extensão; só o auxílio fica"): o
+# "Postar sozinho" dos canais de teste também saiu. Desligado, nenhum vídeo de teste vai para a extensão publicar
+# sozinha e o botão não liga mais; o Postar da aba continua (abre o Studio, preenche, a pessoa publica).
+POSTAR_SOZINHO = False
 CONFERIR_A_CADA = 30 * 60         # segundos entre duas conferências do canal pelo vigia (2 de cota cada)
 CONFERIR_NA_ABA = 5 * 60          # a aba aberta confere de novo depois disto, para o verde sair logo
 FOLGA_DO_STUDIO = 20 * 60         # segundos antes da hora: sem postar até aí, o vídeo vai para a próxima vaga
@@ -526,7 +571,7 @@ def dispensar(usuario_id: int, canal_id: str) -> dict | None:
     banco.executar("UPDATE canais_teste SET estado='dispensado' WHERE usuario_id=? AND canal_id=?", usuario_id, canal_id)
     for p in _pedidos(linha):
         if p.get("fid") and not _fixo(p):
-            fila.mudar(p["fid"], "cancelado", de=("entrada",))
+            fila.mudar(p["fid"], "cancelado", de=("entrada", "na_fila"))   # na_fila: o 1º, que entra já
     return do_canal(usuario_id, canal_id)
 
 
@@ -576,7 +621,9 @@ def liberar(usuario_id: int, canal_id: str, lingua: str = "", origem: str = "") 
         banco.executar("UPDATE estoque_teste SET usado=? WHERE id=?", canal_id, guardado["id"])
         pedidos.append({"fid": guardado["fid"], "tema": guardado["tema"], "agendado_para": "", "url": "", "erro": ""})
     for tema in temas_novos(usuario_id, POR_CANAL - len(pedidos)):
-        fid = _pedido_de_teste(usuario_id, tema, lingua, comecar=False)
+        # o primeiro vídeo do canal entra na fila já (2026-11-27: "o canal entrou, ele já envia o primeiro vídeo");
+        # os outros esperam a fila parar
+        fid = _pedido_de_teste(usuario_id, tema, lingua, comecar=not pedidos and not O_RADAR_POSTA)
         pedidos.append({"fid": fid, "tema": tema, "agendado_para": "", "url": "", "erro": ""})
     banco.executar("UPDATE canais_teste SET estado='liberado', lingua=?, pedidos=?, liberado=? "
                    "WHERE usuario_id=? AND canal_id=?",
@@ -604,11 +651,11 @@ def completar(usuario_id: int) -> list[str]:
             usados = {p.get("tema") for l in banco.todos("SELECT pedidos FROM canais_teste WHERE usuario_id=?",
                                                          usuario_id) for p in _pedidos(l)}
             usados |= {l["tema"] for l in banco.todos("SELECT tema FROM estoque_teste WHERE usuario_id=?", usuario_id)}
-            reserva = [t for a in ASSUNTOS.values() for t in a["temas"]
+            reserva = [t for chave in ajustes(usuario_id)["assuntos"] for t in ASSUNTOS[chave]["temas"]
                        if t not in usados and t not in temas and not fila.pedido_igual(usuario_id, t)]
             temas += reserva[:POR_CANAL - len(pedidos) - len(temas)]
         for tema in temas:
-            fid = _pedido_de_teste(usuario_id, tema, lingua, comecar=False)
+            fid = _pedido_de_teste(usuario_id, tema, lingua, comecar=not pedidos and not O_RADAR_POSTA)
             pedidos.append({"fid": fid, "tema": tema, "agendado_para": "", "url": "", "erro": ""})
         if len(pedidos) > len(_pedidos(linha)):
             banco.executar("UPDATE canais_teste SET estado='liberado', pedidos=? WHERE usuario_id=? AND canal_id=?",
@@ -763,7 +810,8 @@ def _proximo_dia(pedidos: list[dict], k: int = 0) -> datetime:
             except ValueError:
                 continue
     if not marcados:
-        return primeira
+        # a pessoa posta (2026-11-27): o primeiro vídeo é para já, os outros a cada INTERVALO_DIAS às HORA_DO_POST
+        return primeira if O_RADAR_POSTA else datetime.now().replace(second=0, microsecond=0)
     seguinte = max(max(marcados) + timedelta(days=INTERVALO_DIAS), primeira)
     return seguinte.replace(hour=HORA_DO_POST, minute=0, second=0, microsecond=0)
 
@@ -1062,7 +1110,8 @@ def pendentes_extensao(usuario_id: int) -> list[dict]:
     sozinhos = set(ajustes(usuario_id)["sozinho"])
     for linha in banco.todos("SELECT * FROM canais_teste WHERE usuario_id=? AND estado IN ('liberado','feito')",
                              usuario_id):
-        auto = O_RADAR_POSTA or linha["canal_id"] in sozinhos
+        # 2026-11-28: a postagem automática saiu de tudo (pedido do usuário); a extensão só ajuda, quem posta é a pessoa
+        auto = POSTAR_SOZINHO and (O_RADAR_POSTA or linha["canal_id"] in sozinhos)
         for p in _pedidos(linha):
             if p.get("manual") and not p.get("postado") and p.get("agendado_para") and p.get("projeto"):
                 if not _so_titulo_pronto(p["projeto"]):
@@ -1122,8 +1171,9 @@ def resumo_extensao(usuario_id: int) -> dict:
                        "para_postar": sum(v["cor"] == "vermelho" for v in videos)})
     # as línguas vão junto para o "Adicionar canal" da aba, e todos os canais que já tiveram teste (qualquer estado),
     # para a aba dizer quais canais da conta do YouTube ainda faltam testar (2026-11-26)
-    testados = [{"canal_id": r["canal_id"], "nome": r["nome"] or "", "handle": r["handle"] or "", "estado": r["estado"]}
-                for r in banco.todos("SELECT t.canal_id, t.nome, t.estado, c.handle FROM canais_teste t "
+    testados = [{"canal_id": r["canal_id"], "nome": r["nome"] or "", "handle": r["handle"] or "", "estado": r["estado"],
+                 "avaliacao": r["avaliacao"] or ""}
+                for r in banco.todos("SELECT t.canal_id, t.nome, t.estado, t.avaliacao, c.handle FROM canais_teste t "
                                      "LEFT JOIN canais c ON c.id = t.canal_id WHERE t.usuario_id=?", usuario_id)]
     return {"canais": canais, "para_postar": sum(c["para_postar"] for c in canais),
             "linguas": list(fabrica_api.IDIOMA), "lingua_padrao": LINGUA_PADRAO, "testados": testados}
@@ -1144,6 +1194,8 @@ def postar_sozinho(usuario_id: int, canal_id: str, ligado: bool) -> None:
     do teste no dia e na hora marcados, na hora mesmo (sem agendar antes no Studio)."""
     if not _linha(usuario_id, canal_id):
         raise ValueError("Esse canal não tem teste.")
+    if ligado and not POSTAR_SOZINHO:
+        raise ValueError("A postagem automática foi desligada: poste pelo botão Postar da aba.")
     atuais = [c for c in ajustes(usuario_id)["sozinho"] if c != canal_id]
     salvar_ajustes(usuario_id, {"sozinho": atuais + ([canal_id] if ligado else [])})
 

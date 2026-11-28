@@ -99,3 +99,9 @@ a.radar-teste-botao { text-decoration: none; }
 .radar-teste-conta b { display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .radar-teste-conta small { color: #8d95a8; font-size: 11px; }
 .radar-teste-views { color: #8ab4f8; font-size: 11px; }
+.radar-teste-conta.apagada { opacity: .55; }
+.radar-teste-parados { margin-top: 10px; }
+.radar-teste-parados-cab { font-size: 12px; }
+.radar-teste-conta small.bom { color: #2fd17a; }
+.radar-teste-conta small.ruim { color: #ff8a80; }
+.radar-teste-conta .radar-teste-acoes { display: flex; gap: 6px; flex: none; }

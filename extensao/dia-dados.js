@@ -341,7 +341,7 @@ async function diaGuardarThumb(dados, { origem = "", nome = "", video = null, ca
   const id = novoIdDia();
   await chrome.storage.local.set({ [DIA_THUMB + id]: dados });
   // `data`: o dia do calendário que está na tela (sem ela, hoje)
-  return mudarDiaDe(data, (d) => {
+  const v = await mudarDiaDe(data, (d) => {
     d.thumbs.push({ id, origem, nome, hora: Date.now(), ...(canal ? { canal, canalNome } : {}) });
     // `ab`: o vídeo do teste A/B (2026-11-16): a imagem vira a thumbnail B ou C dele (v.ab, até 2), a A é v.thumb
     if (ab) {
@@ -354,6 +354,57 @@ async function diaGuardarThumb(dados, { origem = "", nome = "", video = null, ca
     if (v) v.thumb = id;
     return v || null;
   });
+  // a cópia na pasta Downloads/Radar thumbnails (2026-11-27): o Meu dia apaga as imagens quando o dia vira
+  await diaThumbNaPasta(id, dados, { dia: data || hojeLocal(), canal: canalNome || (v && v.canalNome) || "",
+    titulo: (v && v.titulo) || nome || origem }).catch(() => {});
+  return v;
+}
+
+// ------------------------------------------------------------ a pasta das thumbnails (pedido do usuário em 2026-11-27)
+// "minhas thumbnails que salvo desaparecem também, crie uma pasta que fica em Downloads onde vão ficar todas": o
+// Meu dia guarda as imagens no Chrome só até o dia virar duas vezes. Cada thumbnail salva vai também para
+// Downloads/Radar thumbnails, com o dia, o canal e o título no nome, e lá fica (a extensão nunca apaga de lá).
+// `diaThumbsNaPasta` guarda os ids já copiados, para não copiar duas vezes.
+const DIA_PASTA = "Radar thumbnails", DIA_NA_PASTA = "diaThumbsNaPasta";
+const nomeNaPasta = (t) => String(t || "").replace(/[\\/:*?"<>|~\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 90);
+
+async function diaThumbNaPasta(id, dados, { dia = "", canal = "", titulo = "" } = {}) {
+  if (!/^data:image\//.test(dados || "") || !chrome.downloads) return false;
+  const { [DIA_NA_PASTA]: feitos = [] } = await chrome.storage.local.get(DIA_NA_PASTA);
+  if (feitos.includes(id)) return false;
+  const tipo = ((dados.match(/^data:image\/(\w+)/) || [])[1] || "png").replace("jpeg", "jpg");
+  const nome = [dia, nomeNaPasta(canal), nomeNaPasta(titulo) || "thumbnail"].filter(Boolean).join(" - ");
+  await chrome.downloads.download({ url: dados, filename: `${DIA_PASTA}/${nome}.${tipo}`, conflictAction: "uniquify", saveAs: false });
+  const { [DIA_NA_PASTA]: agora = [] } = await chrome.storage.local.get(DIA_NA_PASTA);
+  await chrome.storage.local.set({ [DIA_NA_PASTA]: [...agora, id].slice(-5000) });
+  return true;
+}
+
+/** As thumbnails que já estavam no Meu dia antes da pasta: vão todas para lá, uma vez (background, ao atualizar). */
+async function diaThumbsParaPasta() {
+  const tudo = await chrome.storage.local.get(null);
+  const { [DIA_NA_PASTA]: feitos = [] } = tudo;
+  const sobre = new Map();   // id -> { dia, canal, titulo }
+  const anotar = (dia, d) => {
+    if (!d) return;
+    const videos = d.videos || [];
+    const thumbs = [...(d.thumbs || []), ...videos.flatMap((v) => v.thumbsGuardadas || [])];
+    for (const t of thumbs) {
+      const v = videos.find((x) => x.thumb === t.id || (x.ab || []).includes(t.id));
+      sobre.set(t.id, { dia: dia || d.data || "", canal: t.canalNome || (v && v.canalNome) || "", titulo: (v && v.titulo) || t.nome || "" });
+    }
+  };
+  anotar("", tudo[DIA_CHAVE]); anotar("", tudo[DIA_ONTEM]);
+  for (const v of tudo[DIA_AMANHA] || []) anotar(v.para, { videos: [v] });
+  for (const [dia, f] of Object.entries(tudo[DIA_FUTURO] || {})) anotar(dia, f);
+  let n = 0;
+  for (const chave of Object.keys(tudo)) {
+    if (!chave.startsWith(DIA_THUMB)) continue;
+    const id = chave.slice(DIA_THUMB.length);
+    if (feitos.includes(id)) continue;
+    if (await diaThumbNaPasta(id, tudo[chave], sobre.get(id) || { titulo: `thumbnail ${id}` }).catch(() => false)) n++;
+  }
+  return n;
 }
 
 /** O vídeo do Meu dia pelo id, esteja hoje ou num dia do calendário. */

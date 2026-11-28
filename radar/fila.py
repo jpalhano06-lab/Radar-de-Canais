@@ -25,8 +25,10 @@ CAMPOS = ("titulo", "link", "canal_id", "agente_id", "lingua", "caracteres", "ro
 # vídeo, só banco grátis (Pexels/Pixabay). A língua escolhida vale só para os textos na tela (os motions). O perfil da
 # fábrica é o sem-narracao (voz do computador só para medir o tempo, muda no vídeo final: narracao_no_video: false)
 MINUTOS_SEM_NARRACAO = 4   # eram 5 até 2026-11-17, quando viraram os dois vídeos de teste de cada canal novo
-PERFIL_SEM_NARRACAO = {"português": "sem-narracao"}   # as outras línguas: SEM_NARRACAO_OUTRAS
-SEM_NARRACAO_OUTRAS = "sem-narracao-en"
+# 2026-11-27: o vídeo de teste passou a ser narrado de graça pela voz do Windows (perfis narrado-teste da fábrica):
+# o mesmo banco grátis e sem IA do sem narração, com a voz do computador ficando no vídeo
+PERFIL_SEM_NARRACAO = {"português": "narrado-teste"}   # as outras línguas: SEM_NARRACAO_OUTRAS
+SEM_NARRACAO_OUTRAS = "narrado-teste-en"
 FOOTAGE_REAL = (0, 15, 25, 40)    # % das cenas com trecho de vídeo real do YouTube (o garimpo da fábrica)
 # % das cenas com imagem de IA. A barra é livre, de 0 a 100 (pedido do usuário em 2026-11-16): a fábrica mira na parte
 # mais perto que o número de cenas permite, sem obrigação de bater exato. Sem escolha, quem decide é o agente de cenas, até ia.teto
@@ -292,9 +294,10 @@ def _observacoes(pedido: dict) -> str:
     partes = [f"Nicho: {pedido['nicho']}" if pedido.get("nicho") else "", pedido.get("observacao") or ""]
     if pedido.get("sem_narracao"):
         # o número sai da constante para não discordar dela; a seção é citada sem o número, que mudou de 5 para 4
-        partes.insert(0, f"MODO SEM NARRAÇÃO ({MINUTOS_SEM_NARRACAO} min): siga a seção do vídeo sem narração do "
-                         f"agente, com {MINUTOS_SEM_NARRACAO} min em vez do tamanho que ela diz. Ninguém narra: o "
-                         "texto vira só as cenas de banco grátis e os textos curtos na tela (motions).")
+        partes.insert(0, f"MODO TESTE NARRADO ({MINUTOS_SEM_NARRACAO} min): siga a seção do vídeo sem narração do "
+                         f"agente, com {MINUTOS_SEM_NARRACAO} min em vez do tamanho que ela diz. O texto é narrado "
+                         "pela voz do computador: escreva frases curtas e claras, para ouvir, sem nada que seja só "
+                         "para ler na tela. As cenas são de banco grátis.")
     return "\n".join(p for p in partes if p)[:1000]
 
 

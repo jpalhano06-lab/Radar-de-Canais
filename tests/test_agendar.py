@@ -22,6 +22,8 @@ def db(tmp_path, monkeypatch):
     monkeypatch.setattr(fabrica_api, "youtube_do_projeto", lambda nome: None)
     # a descrição do Claude vai com o vídeo (2026-11-17): aqui ela já está escrita
     monkeypatch.setattr(agendar, "kit_do_video", lambda uid, item: dict(KIT))
+    # a postagem automática está desligada desde 2026-11-28; estes testes conferem como ela anda quando ligada
+    monkeypatch.setattr(agendar, "POSTAR_SOZINHO", True)
     yield
     banco._CON.close()
     banco._CON = None
@@ -120,3 +122,15 @@ def test_nenhum_video_sobe_sem_a_descricao_do_claude(db, enviados, monkeypatch):
     monkeypatch.setattr(agendar, "ESPERA_NOVA_TENTATIVA", 0)
     agendar.andar()
     assert len(enviados) == 1 and not agendar.do_pedido(1, fid)["erro"]
+
+
+def test_postagem_automatica_desligada_nao_marca_nem_sobe(db, enviados, monkeypatch):
+    """2026-11-28: a postagem automática saiu de tudo. Nada novo se marca e o marcado antes não sobe."""
+    fid = _pedido()
+    agendar.marcar(1, fid, "UC1", "2026-11-18T18:00")       # marcado quando ainda estava ligada
+    monkeypatch.setattr(agendar, "POSTAR_SOZINHO", False)
+    with pytest.raises(ValueError):
+        agendar.marcar(1, fid, "UC1", "")
+    _entregue(fid)
+    agendar.andar()
+    assert enviados == []

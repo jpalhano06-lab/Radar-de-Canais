@@ -942,6 +942,17 @@ async def ext_teste_parar(request: Request, u: dict = Depends(exigir("extensao")
     return teste_canal.resumo_extensao(u["id"])
 
 
+@app.post("/api/ext/teste/voltar")
+async def ext_teste_voltar(request: Request, u: dict = Depends(exigir("extensao"))):
+    """O "Testar de novo" dos testes parados, embaixo na aba Canais de teste (2026-11-27)."""
+    corpo = await request.json()
+    try:
+        _na_fila(teste_canal.voltar, u["id"], str(corpo.get("canal_id") or ""))
+    except ValueError as erro:
+        raise HTTPException(400, str(erro))
+    return teste_canal.resumo_extensao(u["id"])
+
+
 @app.post("/api/ext/troca-log")
 async def ext_troca_log(request: Request, u: dict = Depends(exigir("extensao"))):
     """O registro da troca de conta da extensão (2026-11-26: o "Avaliar métricas" não trocava de conta e o registro
@@ -995,6 +1006,16 @@ def ext_postar_video(nome: str, u: dict = Depends(exigir("extensao"))):
     if not video:
         raise HTTPException(404, "A fábrica ainda não terminou este vídeo.")
     return FileResponse(video, media_type="video/mp4")
+
+
+@app.get("/api/ext/postar/{nome}/thumbnail")
+def ext_postar_thumbnail(nome: str, u: dict = Depends(exigir("extensao"))):
+    """A capa que a fábrica desenhou para o vídeo (thumbnail.jpg, grátis), para o vídeo de teste subir com ela
+    (pedido do usuário em 2026-11-27)."""
+    capa = _projeto_fabrica(nome) / "thumbnail.jpg"
+    if not capa.is_file():
+        raise HTTPException(404, "A fábrica não fez a thumbnail deste vídeo.")
+    return FileResponse(capa, media_type="image/jpeg")
 
 
 @app.post("/api/ext/escrever")

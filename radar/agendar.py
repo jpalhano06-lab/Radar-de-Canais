@@ -16,6 +16,12 @@ from datetime import datetime
 from . import banco, fabrica_api, fila
 
 ESPERA_NOVA_TENTATIVA = 15 * 60   # segundos entre duas tentativas de envio depois de um erro
+# Desligado em 2026-11-28 (pedido do usuário: "retire a postagem automática de tudo, pode dar problema; só o
+# auxílio vamos manter"): o Radar não manda mais nenhum vídeo para a fábrica subir no YouTube sozinho. Os marcados
+# antes ficam guardados, sem subir; quem posta é a pessoa, no Studio, com a ajuda da extensão.
+POSTAR_SOZINHO = False
+DESLIGADO = ("A postagem automática foi desligada: poste pelo Studio (a extensão preenche tudo e você aperta "
+             "Publicar ou Agendar).")
 SEM_DESCRICAO = ("Sem a descrição do Claude ainda: o vídeo não sobe pelado. O Radar escreve e tenta de novo.")
 
 
@@ -35,6 +41,8 @@ def kit_do_video(usuario_id: int, item: dict) -> dict:
 def marcar(usuario_id: int, fid: int, canal_id: str, quando: str = "", com_thumbnail: bool = True) -> dict:
     """Marca um pedido da fila para subir no canal. `quando`: ISO na hora do canal ("2026-11-18T18:00"), ou vazio
     para subir assim que o vídeo ficar pronto."""
+    if not POSTAR_SOZINHO:
+        raise ValueError(DESLIGADO)
     if not fila.item(usuario_id, fid):
         raise ValueError("Esse pedido não está na fila.")
     if not canal_id:
@@ -85,7 +93,7 @@ def andar() -> list[int]:
                     banco.executar("UPDATE agendamentos SET url=? WHERE id=?", publicado["url"], linha["id"])
                     mudaram.append(linha["fid"])
                 continue
-            if item["estado"] != "entregue":
+            if item["estado"] != "entregue" or not POSTAR_SOZINHO:
                 continue
             if linha["erro"] and agora - float(linha["tentado"] or 0) < ESPERA_NOVA_TENTATIVA:
                 continue

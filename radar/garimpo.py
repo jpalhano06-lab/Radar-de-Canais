@@ -11,7 +11,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from . import banco, gosto, ia, medir, mercado, metricas, risco, youtube
-from .config import COTA_DO_GARIMPO, DADOS, MODELO_TEXTO, MODELO_VISAO
+from .config import COTA_DO_GARIMPO, DADOS, MODELO_TEXTO, MODELO_VISAO, RESERVA_POR_CHAVE
 
 # termos de partida por nicho. Um arquivo dados/termos.json ({"Nicho": ["termo", ...]}) soma ou troca estes.
 # Os nichos e as buscas do garimpo (refeito em 2026-10-14, pedido do usuário: "buscas melhores e mais alinhadas, para
@@ -534,9 +534,11 @@ def fatia_do_dia() -> dict:
     sobra cota para a extensão, em vez de o garimpo ir comendo uma fatia do que resta a cada rodada até não sobrar
     nada. O gasto sai do `cota_motivo`, onde o @youtube.por("garimpo") já carimba tudo que o garimpo pede."""
     cota = youtube.cota_hoje()
-    teto = int(cota["total"] * percentual() / 100)
+    reserva = cota["chaves"] * RESERVA_POR_CHAVE      # o que fica para a pessoa pesquisar, nunca do garimpo
+    teto = min(int(cota["total"] * percentual() / 100), max(0, cota["total"] - reserva))
     gasto = next((m["unidades"] for m in youtube.gasto_por_motivo() if m["motivo"] == "garimpo"), 0)
-    return {"teto": teto, "gasto": gasto, "resta": max(0, min(teto - gasto, cota["livre"]))}
+    return {"teto": teto, "gasto": gasto, "reserva": reserva,
+            "resta": max(0, min(teto - gasto, cota["livre"] - reserva))}
 
 
 def hora_de_garimpar(ultimo: dict | None) -> bool:

@@ -10,11 +10,14 @@ import threading
 import httpx
 
 from . import banco
-from .config import COTA_POR_CHAVE, chaves_youtube
+from .config import COTA_POR_CHAVE, GASTOS_AUTOMATICOS, RESERVA_POR_CHAVE, chaves_youtube
 
 URL = "https://www.googleapis.com/youtube/v3/"
 _CLIENTE = httpx.Client(timeout=httpx.Timeout(20, connect=10))
 _TRAVA = threading.Lock()
+# a busca (search) tem um limite diário só dela no Google ("Search Queries per day"), que responde 429 mesmo com
+# cota de unidades sobrando: a chave barrada fica fora só da busca até o dia virar, o resto segue usando ela
+_BUSCA_BARRADA: dict[str, set[str]] = {}
 
 
 class SemCota(RuntimeError):
@@ -99,10 +102,18 @@ def cota_hoje() -> dict:
             "livre": max(0, len(chaves) * COTA_POR_CHAVE - usado)}
 
 
-def _escolher(custo: int) -> str | None:
-    """A chave com mais cota livre que ainda aguenta o pedido."""
+def _escolher(custo: int, recurso: str = "") -> str | None:
+    """A chave com mais cota livre que ainda aguenta o pedido.
+
+    O garimpo (e o treino) não entram nas últimas RESERVA_POR_CHAVE unidades de cada chave: elas ficam para a
+    pessoa pesquisar. Sem chave fora da reserva, o garimpo recebe SemCota e para; a pessoa ainda usa a reserva."""
+    if _MOTIVO.get() in GASTOS_AUTOMATICOS:
+        custo = custo + RESERVA_POR_CHAVE
     melhor, livre_melhor = None, -1
+    barradas = _BUSCA_BARRADA.get(banco.hoje_pacifico(), set()) if recurso == "search" else set()
     for chave in chaves_youtube():
+        if chave in barradas:
+            continue
         u = _usado(chave)
         livre = COTA_POR_CHAVE - u["unidades"]
         if not u["esgotada"] and livre >= custo and livre > livre_melhor:
@@ -115,8 +126,10 @@ def _pedir(recurso: str, params: dict, custo: int) -> dict:
         raise RuntimeError("Falta a YOUTUBE_API_KEY no finder/.env.")
     for _ in range(len(chaves_youtube()) + 1):
         with _TRAVA:
-            chave = _escolher(custo)
+            chave = _escolher(custo, recurso)
             if not chave:
+                if recurso == "search" and _BUSCA_BARRADA.get(banco.hoje_pacifico()):
+                    raise SemCota("O limite de buscas do YouTube de hoje acabou em todas as chaves. Volta às 5 h (Brasília).")
                 raise SemCota("A cota do YouTube de hoje acabou em todas as chaves. Volta às 5 h (Brasília).")
             _somar(chave, custo)
         r = _CLIENTE.get(URL + recurso, params={**params, "key": chave})
@@ -127,6 +140,16 @@ def _pedir(recurso: str, params: dict, custo: int) -> dict:
             motivo = r.json()["error"]["errors"][0]["reason"]
         except Exception:
             pass
+        if r.status_code == 429:
+            # o pedido barrado não gastou unidade: devolve o que foi somado (só na conta da chave)
+            banco.executar("UPDATE cota SET unidades=MAX(0, unidades-?) WHERE dia=? AND chave=?",
+                           custo, banco.hoje_pacifico(), _final(chave))
+            if recurso == "search":
+                # o limite de buscas por dia da chave: ela fica fora só da busca hoje e tenta a próxima
+                with _TRAVA:
+                    _BUSCA_BARRADA.setdefault(banco.hoje_pacifico(), set()).add(chave)
+                continue
+            raise SemCota(f"O YouTube limitou os pedidos de {recurso} agora. Tente de novo mais tarde.")
         if r.status_code == 403 and motivo in ("quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded"):
             _somar(chave, 0, esgotada=True)
             continue

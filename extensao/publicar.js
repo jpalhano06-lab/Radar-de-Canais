@@ -72,8 +72,9 @@
       }
     } catch { /* a tela mudou no meio */ }
     if (acabou && !viu) subida = null;
-    // reserva: 1,5 MB/s, entre 3 e 40 minutos a partir do arquivo entrar
-    const estimado = subida ? Math.min(40 * 60e3, Math.max(3 * 60e3, subida.tamanho / 1.5e6 * 1000)) : 0;
+    // reserva: 0,5 MB/s, entre 5 e 90 minutos a partir do arquivo entrar (2026-11-28: era 1,5 MB/s e vencia antes do
+    // envio acabar; a conta certa agora vem da rede, no background, e isto fica só de reserva)
+    const estimado = subida ? Math.min(90 * 60e3, Math.max(5 * 60e3, subida.tamanho / 0.5e6 * 1000)) : 0;
     const andando = viu || (!!subida && Date.now() < subida.comeco + estimado);
     if (andando) {
       avisouSubindo = true;
@@ -1218,6 +1219,9 @@
       else if (etapa === "elementos") { if (auto.vezes === 1) await telaFinalEscolhida().tarefa(); else proximaEtapa(); }
       else if (etapa === "verificacoes") proximaEtapa();
       else if (etapa === "visibilidade") {
+        // 2026-11-28: a postagem automática saiu de tudo (pedido do usuário). Venha de onde vier o pedido, aqui só se
+        // preenche: quem aperta Publicar ou Agendar é sempre a pessoa
+        auto.ajudar = true;
         const ag = agendarPendente();
         if (!ag && !auto.ajudar) {
           // o Canal de teste com o "Postar sozinho" (2026-11-25): não agenda, publica na hora, como Público
@@ -1239,8 +1243,7 @@
         if (!(await agendarNoStudio(ag))) return autoParar(false, "a Visibilidade: a data ou a hora não conferiram");
         if (auto.ajudar) {
           auto.ativo = false;
-          recado(`Meu dia: tudo preenchido, agendamento em ${quandoCurto(ag)}. Confira e aperte Agendar. `
-            + "Se não agendar, o Radar posta sozinho 15 minutos antes da hora (se o postar sozinho estiver ligado).");
+          recado(`Meu dia: tudo preenchido, agendamento em ${quandoCurto(ag)}. Confira e aperte Agendar.`);
           pedir({ tipo: "auto-fim", id: auto.id, ok: true, motivo: auto.avisos.join(" · ") });
           return;
         }
@@ -1362,7 +1365,10 @@
   }, true);
 
   // o Postar do canal sem vídeo pedido, apertado fora do Studio: o Meu dia abriu esta aba e guardou o pedido
-  chrome.storage.local.get("diaAbrirUpload").then(({ diaAbrirUpload: quando }) => {
+  // (2026-11-27: quando a troca de conta veio antes, o pedido vem guardado pela aba, pedido-da-aba no background)
+  chrome.runtime.sendMessage({ tipo: "pedido-da-aba" }).then(async (p) => {
+    if (p && p.abrirUpload) { await chrome.runtime.sendMessage({ tipo: "pedido-da-aba", pegar: true }); return abrirUpload(); }
+    const { diaAbrirUpload: quando } = await chrome.storage.local.get("diaAbrirUpload");
     if (!quando || Date.now() - quando > 5 * 60 * 1000) return;   // a troca de conta antes pode levar um tempo
     chrome.storage.local.remove("diaAbrirUpload");
     abrirUpload();
