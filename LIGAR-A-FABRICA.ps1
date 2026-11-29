@@ -17,7 +17,12 @@ if (Test-Path $env_) {
     $linha = Select-String -Path $env_ -Pattern '^\s*RADAR_FABRICA\s*=\s*(.+?)\s*$' | Select-Object -First 1
     if ($linha) { $FABRICA = $linha.Matches[0].Groups[1].Value.Trim('"', "'") }
 }
-if (-not $FABRICA) { $FABRICA = Split-Path $RADAR -Parent }
+if (-not $FABRICA) {
+    # o repositório radar-e-fabrica tem radar\ e fabrica\ lado a lado; nas pastas antigas o Radar mora dentro dela
+    $acimaDoRadar = Split-Path $RADAR -Parent
+    $vizinha = Join-Path $acimaDoRadar 'fabrica'
+    if (Test-Path (Join-Path $vizinha 'fabrica')) { $FABRICA = $vizinha } else { $FABRICA = $acimaDoRadar }
+}
 if (-not (Test-Path (Join-Path $FABRICA 'fabrica'))) {
     Write-Host "  A fábrica não está em $FABRICA. O Radar liga sem ela." -ForegroundColor Yellow
     exit

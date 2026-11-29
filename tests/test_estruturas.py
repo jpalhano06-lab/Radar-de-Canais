@@ -132,24 +132,5 @@ def test_a_fila_comeca_pelos_titulos_da_pessoa_e_tira_as_proibidas_na_busca():
     assert meu_nicho._com_proibidas("Shark Facts", ["react", "for kids"]) == "Shark Facts -react"
 
 
-def test_os_videos_do_nicho_vem_do_mais_novo_e_sem_proibidas(tmp_path, monkeypatch):
-    """A tela do Meu nicho: os vídeos das buscas, o mais novo no topo, fora do período e com palavra proibida não."""
-    import json
-    from datetime import datetime, timedelta, timezone
-    from radar import banco, meu_nicho
-    monkeypatch.setattr(banco, "ARQUIVO", tmp_path / "radar.db")
-    monkeypatch.setattr(banco, "_CON", None, raising=False)
-    agora = datetime.now(timezone.utc)
-    data = lambda dias: (agora - timedelta(days=dias)).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
-    perfil = {"feito": True, "tema": "Animais", "filtros": {"dias": 30, "proibidas": ["react"]}}
-    uid = banco.executar("INSERT INTO usuarios (email, senha_hash, criado, nicho) VALUES (?,?,?,?)",
-                         "a@b.c", "x", banco.agora(), json.dumps(perfil))
-    banco.executar("INSERT INTO canais (id, titulo, base_longos) VALUES ('UC1', 'Wild', 10000)")
-    for vid, titulo, dias in [("v1", "Sharks Old", 3), ("v2", "Sharks New", 1), ("v3", "Too Old", 90),
-                              ("v4", "Shark REACT", 0)]:
-        banco.executar("INSERT INTO videos (id, canal_id, titulo, publicado, duracao_s, views, medido) "
-                       "VALUES (?,?,?,?,?,?,?)", vid, "UC1", titulo, data(dias), 900, 5000, banco.agora())
-        banco.executar("INSERT INTO nicho_videos (usuario_id, video_id, canal_id, busca, achado) VALUES (?,?,?,?,?)",
-                       uid, vid, "UC1", "sharks", banco.agora())
-    u = banco.um("SELECT * FROM usuarios WHERE id=?", uid)
-    assert [v["id"] for v in meu_nicho.videos(u, atualizar=False)] == ["v2", "v1"]
+# test_os_videos_do_nicho_vem_do_mais_novo_e_sem_proibidas saiu em 2026-11-29: a tela Meu nicho foi tirada em
+# 2026-11-09 (825fe08) junto com a coluna usuarios.nicho e a tabela nicho_videos, e o teste não tinha mais banco.

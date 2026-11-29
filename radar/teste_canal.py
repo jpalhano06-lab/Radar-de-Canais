@@ -1160,7 +1160,11 @@ def resumo_extensao(usuario_id: int) -> dict:
             no_studio = bool(p.get("postado") and not p.get("url") and quando and quando > agora)
             cor = ("azul" if no_studio else "verde" if _fixo(p) else "" if not quando
                    else "vermelho" if quando[:10] <= hoje else "azul")
+            # o vídeo que ainda não foi feito: o estado do pedido na fila, para a aba dizer por que não dá para postar
+            # (2026-11-28: os do "palhano teste" foram cancelados na fila e a aba só mostrava o Postar apagado)
+            item = fila.item(usuario_id, p["fid"]) if p.get("fid") and not p.get("projeto") and not _fixo(p) else None
             videos.append({"numero": k, "tema": p.get("tema", ""), "quando": quando, "cor": cor,
+                           "fila": item["estado"] if item else "", "fila_erro": (item or {}).get("erro") or "",
                            "url": p.get("url", ""), "pronto": bool(p.get("projeto")), "views": p.get("views"),
                            "sumiu": bool(p.get("sumiu")) and not _fixo(p), "no_studio": no_studio,
                            "id": f"{c['canal_id']}:{_chave(p)}" if p.get("projeto") and not _fixo(p) else ""})
@@ -1277,8 +1281,17 @@ def _medir() -> list:
         try:
             with youtube.gastando("studio"):
                 views = {v["id"]: v["views"] for v in youtube.videos([p["video_id"] for p in vez])}
+            lido = True
         except Exception:  # noqa: BLE001 (sem cota ou sem rede: mede na próxima volta)
-            views = {}
+            views, lido = {}, False
+        # 2026-11-28: o vídeo do "ze teste 2" ficou verde com o link e depois saiu do canal (privado ou apagado): a
+        # API não devolve mais o id. Passadas 3 horas da hora marcada, o dia volta a faltar (vermelho, com o Postar),
+        # como o "sumiu" de quem nunca ganhou link
+        limite = (datetime.now() - timedelta(hours=3)).isoformat(timespec="minutes")
+        for p in [p for p in vez if lido and p["video_id"] not in views and (p.get("agendado_para") or "9") <= limite]:
+            vez.remove(p)
+            p |= {"postado": False, "enviado": False, "url": "", "video_id": "", "sumiu": agora_iso, "medido": agora}
+            mudaram.append(_chave(p))
         for p in vez:
             p["medido"] = agora
             if views.get(p["video_id"]) is not None:

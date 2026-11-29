@@ -15,9 +15,13 @@ PORTA = int(os.environ.get("RADAR_PORTA", "8400"))
 
 
 def _pasta_da_fabrica(proprio: dict) -> Path:
-    """A pasta da fábrica: RADAR_FABRICA no .env do Radar (quando ele mora numa pasta própria) ou a pasta de cima."""
+    """A pasta da fábrica: RADAR_FABRICA no .env do Radar (quando ele mora numa pasta própria), a pasta `fabrica` ao
+    lado (o repositório radar-e-fabrica, com radar/ e fabrica/ lado a lado, 2026-11-29) ou a pasta de cima."""
     caminho = os.environ.get("RADAR_FABRICA") or proprio.get("RADAR_FABRICA")
-    return Path(caminho).expanduser() if caminho else RAIZ.parent
+    if caminho:
+        return Path(caminho).expanduser()
+    vizinha = RAIZ.parent / "fabrica"
+    return vizinha if (vizinha / "fabrica").is_dir() else RAIZ.parent
 
 
 def _ambiente() -> dict:

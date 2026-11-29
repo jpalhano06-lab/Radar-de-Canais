@@ -9,7 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from radar import nichos  # noqa: E402
 
-HOJE = datetime(2026, 10, 25, tzinfo=timezone.utc)
+# agora de verdade: linha_da_vida mede a idade pelo relógio, e uma data fixa fazia os canais envelhecerem de etapa
+HOJE = datetime.now(timezone.utc)
 
 
 def _canal(dias_postando, **extra):

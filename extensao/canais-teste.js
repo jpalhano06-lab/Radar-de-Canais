@@ -113,11 +113,16 @@
       : v.sumiu ? "Não está público no canal: confira no Studio ou poste de novo"
       : v.no_studio ? `Já subido no Studio · deve ir ao ar ${quandoPostar(v.quando)}`
       : !v.quando ? "Ainda sem dia: o vídeo está sendo feito"
+      // o vídeo que ainda não foi feito: por que não dá para postar (2026-11-28)
+      : v.fila === "cancelado" ? `Vídeo cancelado na fila: ${v.fila_erro || "volte o pedido no Acompanhar"}`
+      : v.fila === "erro" ? `O vídeo parou na fábrica: ${v.fila_erro || "veja no Acompanhar"}`
+      : v.fila === "pausado" ? "Vídeo pausado na fila: continue no Acompanhar"
+      : v.fila && v.fila !== "entregue" ? `${v.cor === "vermelho" ? "Atrasado" : "Ainda não é a hora"} · o vídeo ainda está sendo feito`
       : c.sozinho ? (v.cor === "vermelho" ? `O Radar publica ${quandoPostar(v.quando)}` : `Ainda não é a hora · o Radar publica ${quandoPostar(v.quando)}`)
       : v.cor === "vermelho" ? `Postar ${quandoPostar(v.quando)}` : `Ainda não é a hora · postar ${quandoPostar(v.quando)}`;
     const botoes = [];
     if (v.cor === "verde" && v.url) botoes.push(el("a", { className: "radar-teste-botao", textContent: "Ver", href: v.url, target: "_blank", rel: "noreferrer" }));
-    if (v.cor !== "verde" && v.quando && !v.no_studio) {
+    if (v.cor !== "verde" && v.quando && !v.no_studio && !v.fila) {   // sem o vídeo feito, o aviso diz por quê
       const postar = el("button", { className: `radar-teste-botao ${v.cor === "vermelho" ? "forte-vermelho" : ""}`, textContent: "Postar",
         disabled: !v.id, title: v.id ? "Abre o Studio do canal com este vídeo" : "O vídeo ainda está sendo feito" });
       postar.onclick = async () => {

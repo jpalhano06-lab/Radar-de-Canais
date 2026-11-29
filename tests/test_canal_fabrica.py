@@ -1,83 +1,71 @@
-"""Escolher a voz do canal numa fábrica sem a rota /api/canais: o Radar escreve o perfil (sem rede).
+"""Escolher a voz do canal: o Radar pede para a fábrica criar o canal e lista as vozes por ela (sem rede).
 
-Desde 2026-10-28 as vozes são as grátis da fábrica (VoiceStudio e voicebox, provedor local), não a GenAI Pro."""
+Desde 2026-11-17 as vozes são as do OpenSpeaker (ai33.pro), pela fábrica. O caminho antigo, das vozes grátis
+(VoiceStudio e voicebox, provedor local) com o Radar escrevendo o perfil quando a fábrica não tinha a rota, saiu; os
+testes dele foram trocados por estes em 2026-11-29."""
 import pytest
 
-from radar import fabrica_api, roteiro_claude
-from radar.producao import _perfil, salvar_rodape, rodape_do_perfil
-
-
-@pytest.fixture
-def fabrica(tmp_path, monkeypatch):
-    (tmp_path / "perfis").mkdir()
-    monkeypatch.setattr(roteiro_claude, "FABRICA", tmp_path)
-
-    def sem_rota(*a, **k):
-        raise fabrica_api.SemFabrica("Method Not Allowed", 405)
-    monkeypatch.setattr(fabrica_api, "_pedir", sem_rota)
-    return tmp_path
-
+from radar import fabrica_api
 
 VOZ = {"voice_id": "omnivoice:community_pt_br_lucas", "nome": "Lucas", "idioma": "pt"}
 
 
-def test_cria_o_perfil_herdando_do_documentario(fabrica):
-    perfil = fabrica_api.criar_canal("Canal do Márcos", VOZ)
-    assert perfil == "canal-canal-do-marcos"
-    texto = (fabrica / "perfis" / f"{perfil}.yaml").read_text(encoding="utf-8")
-    assert "base: documentario.yaml" in texto and "provedor: local" in texto
-    assert 'voz_local: "omnivoice:community_pt_br_lucas"' in texto
-    assert "\n  idioma: pt\n" in texto  # a fábrica narra e confere a voz por este campo
-    lido = _perfil(perfil)
-    assert (lido["canal"], lido["voz"], lido["idioma_da_voz"], lido["provedor"]) == ("Canal do Márcos", "Lucas", "pt", "local")
+@pytest.fixture
+def pedidos(monkeypatch):
+    """A fábrica falsa: guarda cada pedido e devolve o que o teste pôs em `resposta`."""
+    feitos = []
+    resposta = {"id": "canal-canal-do-marcos"}
+
+    def fabrica_falsa(metodo, caminho, corpo=None, **k):
+        feitos.append((metodo, caminho, corpo))
+        return resposta
+    monkeypatch.setattr(fabrica_api, "_pedir", fabrica_falsa)
+    return feitos
 
 
-def test_voz_com_virgula_e_espaco(fabrica):
-    # as vozes desenhadas do OmniVoice têm vírgula e espaço no código: vão entre aspas no yaml
-    perfil = fabrica_api.criar_canal("Canal Y", {"voice_id": "omnivoice:male, middle-aged, low pitch",
-                                                 "nome": "male, middle-aged, low pitch", "idioma": "en"})
-    texto = (fabrica / "perfis" / f"{perfil}.yaml").read_text(encoding="utf-8")
-    assert 'voz_local: "omnivoice:male, middle-aged, low pitch"' in texto and "\n  idioma: en\n" in texto
+def test_cria_o_canal_pela_fabrica_com_a_voz_do_openspeaker(pedidos):
+    assert fabrica_api.criar_canal("Canal do Márcos", VOZ) == "canal-canal-do-marcos"
+    metodo, caminho, corpo = pedidos[0]
+    assert (metodo, caminho) == ("POST", "/api/canais")
+    assert corpo["nome"] == "Canal do Márcos" and corpo["base"] == "documentario.yaml"
+    assert corpo["voz"] == {"provedor": "openspeaker", "voice_id": "omnivoice:community_pt_br_lucas",
+                            "nome": "Lucas", "idioma": "pt"}
 
 
-def test_trocar_a_voz_mantem_o_rodape(fabrica):
-    perfil = fabrica_api.criar_canal("Canal X", VOZ)
-    salvar_rodape(perfil, "Inscreva-se!")
-    fabrica_api.criar_canal("Canal X", VOZ | {"voice_id": "kokoro:pm_santa", "nome": "Santa"})
-    texto = (fabrica / "perfis" / f"{perfil}.yaml").read_text(encoding="utf-8")
-    assert texto.count("\nvoz:") == 1 and "kokoro:pm_santa" in texto and "community_pt_br_lucas" not in texto
-    assert rodape_do_perfil(perfil) == "Inscreva-se!"
+def test_nome_e_idioma_compridos_sao_cortados(pedidos):
+    fabrica_api.criar_canal("Canal Y", {"voice_id": "v1", "nome": "x" * 200, "idioma": "pt-BR-extra"})
+    voz = pedidos[0][2]["voz"]
+    assert len(voz["nome"]) == 80 and voz["idioma"] == "pt-BR"
 
 
-def test_codigo_invalido_e_recusado(fabrica):
-    for codigo in ("", "abc123XYZ", 'kokoro:pm_alex"\nbase: outro.yaml'):
-        with pytest.raises(fabrica_api.SemFabrica):
-            fabrica_api.criar_canal("Canal X", VOZ | {"voice_id": codigo})
-
-
-def test_outro_erro_da_fabrica_continua_aparecendo(fabrica, monkeypatch):
+@pytest.mark.parametrize("erro", [("Method Not Allowed", 405), ("Erro 500 da fábrica.", 500)])
+def test_erro_da_fabrica_continua_aparecendo(monkeypatch, erro):
+    # sem a rota (fábrica antiga) ou quebrada: o Radar não escreve mais o perfil por conta própria
     def quebrada(*a, **k):
-        raise fabrica_api.SemFabrica("Erro 500 da fábrica.", 500)
+        raise fabrica_api.SemFabrica(*erro)
     monkeypatch.setattr(fabrica_api, "_pedir", quebrada)
     with pytest.raises(fabrica_api.SemFabrica):
         fabrica_api.criar_canal("Canal X", VOZ)
 
 
-def test_lista_poe_as_nativas_da_lingua_primeiro(monkeypatch):
-    catalogo = [
-        {"id": "omnivoice:male, elderly", "motor": "omnivoice", "origem": "VoiceStudio", "tipo": "desenhada", "idioma": ""},
-        {"id": "qwen:Ryan", "motor": "qwen", "origem": "voicebox", "tipo": "pronta", "idioma": ""},
-        {"id": "kokoro:pm_alex", "motor": "kokoro", "origem": "voicebox", "tipo": "pronta", "idioma": "pt"},
-        {"id": "omnivoice:community_pt_br_lucas", "motor": "omnivoice", "origem": "VoiceStudio", "tipo": "gravada", "idioma": "pt"},
-    ]
-    pedidos = []
+def test_lista_so_as_vozes_da_lingua(monkeypatch):
+    catalogo = [{"voice_id": "a", "idioma": "pt"}, {"voice_id": "b", "idioma": "en"}, {"voice_id": "c", "idioma": ""}]
+    caminhos = []
 
-    def fabrica_falsa(metodo, caminho, *a, **k):
-        pedidos.append(caminho)
-        return {"vozes": catalogo, "total": len(catalogo)}
-    monkeypatch.setattr(fabrica_api, "_pedir", fabrica_falsa)
-    r = fabrica_api.vozes("português")
-    assert pedidos[0].startswith("/api/vozes/local?") and "idioma=pt" in pedidos[0]
-    assert [v["voice_id"] for v in r["vozes"]] == ["omnivoice:community_pt_br_lucas", "kokoro:pm_alex", "qwen:Ryan",
-                                                   "omnivoice:male, elderly"]
-    assert r["vozes"][0]["previa"].startswith("/api/fabrica/vozes/previa?voz=omnivoice%3Acommunity_pt_br_lucas")
+    def com_catalogo(metodo, caminho, *a, **k):
+        caminhos.append(caminho)
+        return {"vozes": catalogo, "preco_por_mil": 0.5, "tem_mais": 1}
+    monkeypatch.setattr(fabrica_api, "_pedir", com_catalogo)
+    r = fabrica_api.vozes("português", genero="female")
+    caminho = caminhos[0]
+    assert caminho.startswith("/api/vozes/openspeaker?") and "idioma=pt" in caminho and "genero=female" in caminho
+    # a fábrica antiga não filtra: as vozes de outra língua saem, as sem língua ficam
+    assert [v["voice_id"] for v in r["vozes"]] == ["a", "c"]
+    assert r["preco_por_mil"] == 0.5 and r["tem_mais"] is True
+
+
+def test_genero_estranho_nao_vai_para_a_fabrica(pedidos):
+    pedidos.clear()
+    fabrica_api.vozes("inglês", genero="qualquer")
+    caminho = pedidos[0][1]
+    assert "idioma=en" in caminho and "genero=&" in caminho
