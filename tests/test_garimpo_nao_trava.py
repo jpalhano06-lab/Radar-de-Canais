@@ -98,6 +98,9 @@ def test_completar_pendentes_tem_prazo(db, monkeypatch):
     relogio = iter(range(0, 10000, 100))
     monkeypatch.setattr(garimpo.time, "monotonic", lambda: next(relogio))   # cada canal leva 100 s
     monkeypatch.setattr(garimpo, "_completar", lambda c: None)
+    # o Groq com cota: sem isto o teste dependia das chaves e do dia da máquina (num clone novo dava 0)
+    monkeypatch.setattr(garimpo, "_sem_groq_hoje", lambda: False)
+    monkeypatch.setattr(garimpo.ia, "esgotado", lambda modelo: False)
     assert garimpo.completar_pendentes(print, minutos=5) == 3
 
 
